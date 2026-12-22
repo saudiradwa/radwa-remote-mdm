@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
     return fail('Session expired', 401);
   }
 
-  // STEP 2: Verify administrator permissions
+  // STEP 2: Verify administrator role
 
   const {
     data: profile,
@@ -105,6 +105,7 @@ export async function GET(request: NextRequest) {
       `${base.origin}/MobiControl/api/token`,
       {
         method: 'POST',
+
         headers: {
           Authorization:
             'Basic ' +
@@ -113,7 +114,9 @@ export async function GET(request: NextRequest) {
             ).toString('base64'),
 
           'Content-Type':
-            'application/x-www-form-urlencoded'
+            'application/x-www-form-urlencoded',
+
+          'Accept-Language': 'en-US'
         },
 
         body: new URLSearchParams({
@@ -128,7 +131,6 @@ export async function GET(request: NextRequest) {
     );
 
     if (!tokenResponse.ok) {
-
       console.error(
         'SOTI authentication HTTP status:',
         tokenResponse.status
@@ -148,7 +150,7 @@ export async function GET(request: NextRequest) {
 
     console.log('SOTI authentication successful');
 
-    // STEP 5: Retrieve SOTI devices
+    // STEP 5: Retrieve devices with corrected language headers
 
     const devicesResponse = await fetch(
       `${base.origin}/MobiControl/api/devices`,
@@ -159,7 +161,9 @@ export async function GET(request: NextRequest) {
           Authorization:
             'Bearer ' + token.access_token,
 
-          Accept: '*/*'
+          Accept: 'application/json',
+
+          'Accept-Language': 'en-US'
         },
 
         cache: 'no-store',
@@ -167,38 +171,12 @@ export async function GET(request: NextRequest) {
       }
     );
 
-    // STEP 6: Detailed error diagnostics
+    // STEP 6: Handle SOTI API errors
 
     if (!devicesResponse.ok) {
 
       const errorBody = await devicesResponse.text();
-let sotiErrorMessage = 'Not available';
 
-try {
-  const parsed = JSON.parse(errorBody);
-
-  const candidate =
-    parsed.message ??
-    parsed.Message ??
-    parsed.error_description ??
-    parsed.error?.message;
-
-  if (typeof candidate === 'string') {
-    sotiErrorMessage = candidate
-      .replace(
-        /Bearer\s+\S+|Basic\s+\S+/gi,
-        '[REDACTED]'
-      )
-      .slice(0, 300);
-  }
-} catch {
-  sotiErrorMessage = 'Unable to parse error message';
-}
-
-console.error(
-  'SOTI Detailed Error:',
-  sotiErrorMessage
-);
       console.error(
         'SOTI Response Status:',
         devicesResponse.status
@@ -210,6 +188,7 @@ console.error(
       );
 
       let errorCode = 'Not provided';
+      let errorCategory = 'Other error';
 
       try {
 
@@ -233,8 +212,26 @@ console.error(
           errorCode = String(candidate);
         }
 
+        const message = String(
+          parsed?.message ??
+          parsed?.Message ??
+          parsed?.error_description ??
+          parsed?.error?.message ??
+          ''
+        ).toLowerCase();
+
+        if (message.includes('culture')) {
+          errorCategory = 'Invalid culture or language';
+        } else if (message.includes('permission')) {
+          errorCategory = 'Permission issue';
+        } else if (message.includes('invalid')) {
+          errorCategory = 'Invalid request';
+        } else if (message.includes('unauthorized')) {
+          errorCategory = 'Unauthorized';
+        }
+
       } catch {
-        errorCode = 'Non-JSON response';
+        errorCategory = 'Non-JSON error response';
       }
 
       console.error(
@@ -244,26 +241,15 @@ console.error(
 
       console.error(
         'SOTI Response Category:',
-        errorBody.toLowerCase().includes('invalid')
-          ? 'Invalid request'
-          : errorBody.toLowerCase().includes('permission')
-          ? 'Permission issue'
-          : errorBody.toLowerCase().includes('unauthorized')
-          ? 'Unauthorized'
-          : 'Other error'
+        errorCategory
       );
 
-      return fail(
-        'SOTI device retrieval failed',
-        502
-      );
+      return fail('SOTI device retrieval failed', 502);
     }
 
-    console.log(
-      'SOTI device retrieval successful'
-    );
+    console.log('SOTI device retrieval successful');
 
-    // STEP 7: Parse SOTI response
+    // STEP 7: Parse SOTI device response
 
     const payload = await devicesResponse.json();
 
@@ -278,10 +264,7 @@ console.error(
       : null;
 
     if (!list) {
-
-      console.error(
-        'SOTI response format not recognized'
-      );
+      console.error('Unrecognized SOTI response format');
 
       return fail(
         'Unrecognized SOTI device response',
@@ -312,7 +295,6 @@ console.error(
           manufacturer.includes('zebra') ||
           /^(TC|MC|EC|HC|ET|WT|PS|RS)\d/.test(model)
         );
-
       })
       .map((d: any) => ({
 
@@ -364,8 +346,7 @@ console.error(
     return NextResponse.json(
       {
         devices,
-        notice:
-          'Read-only SOTI Zebra device inventory.'
+        notice: 'Read-only SOTI Zebra device inventory.'
       },
       {
         headers: {
