@@ -172,7 +172,33 @@ export async function GET(request: NextRequest) {
     if (!devicesResponse.ok) {
 
       const errorBody = await devicesResponse.text();
+let sotiErrorMessage = 'Not available';
 
+try {
+  const parsed = JSON.parse(errorBody);
+
+  const candidate =
+    parsed.message ??
+    parsed.Message ??
+    parsed.error_description ??
+    parsed.error?.message;
+
+  if (typeof candidate === 'string') {
+    sotiErrorMessage = candidate
+      .replace(
+        /Bearer\s+\S+|Basic\s+\S+/gi,
+        '[REDACTED]'
+      )
+      .slice(0, 300);
+  }
+} catch {
+  sotiErrorMessage = 'Unable to parse error message';
+}
+
+console.error(
+  'SOTI Detailed Error:',
+  sotiErrorMessage
+);
       console.error(
         'SOTI Response Status:',
         devicesResponse.status
