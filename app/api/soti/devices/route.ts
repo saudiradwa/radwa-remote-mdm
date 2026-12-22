@@ -153,7 +153,7 @@ export async function GET(request: NextRequest) {
     // STEP 5: Retrieve devices with corrected language headers
 
     const devicesResponse = await fetch(
-      `${base.origin}/MobiControl/api/devices?Skip=0&Take=500`,,
+      `${base.origin}/MobiControl/api/devices?Skip=0&Take=500`,
       {
         method: 'GET',
 
