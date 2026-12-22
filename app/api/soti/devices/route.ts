@@ -18,6 +18,8 @@ function fail(message: string, status: number) {
 
 export async function GET(request: NextRequest) {
 
+  // STEP 1: Verify Supabase authentication
+
   const auth = request.headers.get('authorization') || '';
 
   if (!auth.startsWith('Bearer ')) {
@@ -48,6 +50,8 @@ export async function GET(request: NextRequest) {
     return fail('Session expired', 401);
   }
 
+  // STEP 2: Verify administrator permissions
+
   const {
     data: profile,
     error: profileError
@@ -65,6 +69,8 @@ export async function GET(request: NextRequest) {
     return fail('Access denied', 403);
   }
 
+  // STEP 3: Load SOTI configuration
+
   const host =
     process.env.SOTI_BASE_URL ||
     'https://a0010941.mobicontrol.cloud';
@@ -76,7 +82,10 @@ export async function GET(request: NextRequest) {
   const password = process.env.SOTI_ADMIN_PASSWORD;
 
   if (!client || !secret || !username || !password) {
-    return fail('SOTI backend credentials are not configured', 503);
+    return fail(
+      'SOTI backend credentials are not configured',
+      503
+    );
   }
 
   try {
@@ -90,7 +99,7 @@ export async function GET(request: NextRequest) {
       return fail('Invalid SOTI host configuration', 503);
     }
 
-    // STEP 1: Authenticate with SOTI
+    // STEP 4: Authenticate with SOTI
 
     const tokenResponse = await fetch(
       `${base.origin}/MobiControl/api/token`,
@@ -99,20 +108,27 @@ export async function GET(request: NextRequest) {
         headers: {
           Authorization:
             'Basic ' +
-            Buffer.from(client + ':' + secret).toString('base64'),
-          'Content-Type': 'application/x-www-form-urlencoded'
+            Buffer.from(
+              client + ':' + secret
+            ).toString('base64'),
+
+          'Content-Type':
+            'application/x-www-form-urlencoded'
         },
+
         body: new URLSearchParams({
           grant_type: 'password',
           username,
           password
         }),
+
         cache: 'no-store',
         signal: AbortSignal.timeout(15000)
       }
     );
 
     if (!tokenResponse.ok) {
+
       console.error(
         'SOTI authentication HTTP status:',
         tokenResponse.status
@@ -124,53 +140,104 @@ export async function GET(request: NextRequest) {
     const token = await tokenResponse.json();
 
     if (!token.access_token) {
-      return fail('SOTI did not return an access token', 502);
+      return fail(
+        'SOTI did not return an access token',
+        502
+      );
     }
 
-    // STEP 2: Retrieve SOTI devices
+    console.log('SOTI authentication successful');
+
+    // STEP 5: Retrieve SOTI devices
 
     const devicesResponse = await fetch(
       `${base.origin}/MobiControl/api/devices`,
       {
         method: 'GET',
+
         headers: {
-          Authorization: 'Bearer ' + token.access_token,
+          Authorization:
+            'Bearer ' + token.access_token,
+
           Accept: '*/*'
         },
+
         cache: 'no-store',
         signal: AbortSignal.timeout(20000)
       }
     );
 
-    // STEP 3: Diagnose retrieval errors
+    // STEP 6: Detailed error diagnostics
 
     if (!devicesResponse.ok) {
 
       const errorBody = await devicesResponse.text();
 
       console.error(
-        'SOTI HTTP status:',
+        'SOTI Response Status:',
         devicesResponse.status
       );
 
       console.error(
-        'SOTI error type:',
+        'SOTI Response Content Type:',
         devicesResponse.headers.get('content-type')
       );
 
+      let errorCode = 'Not provided';
+
+      try {
+
+        const parsed = JSON.parse(errorBody);
+
+        const candidate =
+          parsed?.errorCode ??
+          parsed?.code ??
+          parsed?.error?.code ??
+          parsed?.error;
+
+        if (
+          typeof candidate === 'string' &&
+          /^[A-Za-z0-9_.-]{1,80}$/.test(candidate)
+        ) {
+          errorCode = candidate;
+        } else if (
+          typeof candidate === 'number' &&
+          Number.isFinite(candidate)
+        ) {
+          errorCode = String(candidate);
+        }
+
+      } catch {
+        errorCode = 'Non-JSON response';
+      }
+
       console.error(
-        'SOTI response category:',
+        'SOTI Error Code:',
+        errorCode
+      );
+
+      console.error(
+        'SOTI Response Category:',
         errorBody.toLowerCase().includes('invalid')
           ? 'Invalid request'
           : errorBody.toLowerCase().includes('permission')
           ? 'Permission issue'
+          : errorBody.toLowerCase().includes('unauthorized')
+          ? 'Unauthorized'
           : 'Other error'
       );
 
-      return fail('SOTI device retrieval failed', 502);
+      return fail(
+        'SOTI device retrieval failed',
+        502
+      );
     }
 
-    // STEP 4: Read device response
+    console.log(
+      'SOTI device retrieval successful'
+    );
+
+    // STEP 7: Parse SOTI response
 
     const payload = await devicesResponse.json();
 
@@ -185,13 +252,18 @@ export async function GET(request: NextRequest) {
       : null;
 
     if (!list) {
+
+      console.error(
+        'SOTI response format not recognized'
+      );
+
       return fail(
-        'Unrecognized SOTI device response. Review API schema.',
+        'Unrecognized SOTI device response',
         502
       );
     }
 
-    // STEP 5: Filter Zebra handheld devices
+    // STEP 8: Filter Zebra handheld devices
 
     const devices = list
       .filter((d: any) => {
@@ -214,6 +286,7 @@ export async function GET(request: NextRequest) {
           manufacturer.includes('zebra') ||
           /^(TC|MC|EC|HC|ET|WT|PS|RS)\d/.test(model)
         );
+
       })
       .map((d: any) => ({
 
@@ -255,12 +328,18 @@ export async function GET(request: NextRequest) {
 
       }));
 
-    // STEP 6: Return Zebra device inventory
+    console.log(
+      'Zebra devices retrieved:',
+      devices.length
+    );
+
+    // STEP 9: Return device inventory
 
     return NextResponse.json(
       {
         devices,
-        notice: 'Read-only SOTI Zebra device inventory.'
+        notice:
+          'Read-only SOTI Zebra device inventory.'
       },
       {
         headers: {
@@ -273,9 +352,14 @@ export async function GET(request: NextRequest) {
 
     console.error(
       'SOTI connection error:',
-      error instanceof Error ? error.name : 'Unknown error'
+      error instanceof Error
+        ? error.name
+        : 'Unknown error'
     );
 
-    return fail('Unable to contact SOTI securely', 502);
+    return fail(
+      'Unable to contact SOTI securely',
+      502
+    );
   }
 }
