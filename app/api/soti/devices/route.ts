@@ -25,7 +25,7 @@ export async function GET(request:NextRequest){
   if(!tokenResponse.ok)return fail('SOTI authentication failed. Check backend credentials.',502);
   const token=await tokenResponse.json();
   if(!token.access_token)return fail('SOTI did not return an access token',502);
-  const devicesResponse=await fetch(`${base.origin}/MobiControl/api/devices`,{headers:{Authorization:'Bearer '+token.access_token,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(20000)});
+  const devicesResponse=await fetch(`${base.origin}/MobiControl/api/devices`,{headers:{Authorization:'Bearer '+token.access_token,Accept:'Accept:'*/*''},cache:'no-store',signal:AbortSignal.timeout(20000)});
   if (!devicesResponse.ok) {
   const errorBody = await devicesResponse.text();
 
