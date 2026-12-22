@@ -26,7 +26,17 @@ export async function GET(request:NextRequest){
   const token=await tokenResponse.json();
   if(!token.access_token)return fail('SOTI did not return an access token',502);
   const devicesResponse=await fetch(`${base.origin}/MobiControl/api/devices`,{headers:{Authorization:'Bearer '+token.access_token,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(20000)});
-  if(!devicesResponse.ok)return fail('SOTI device retrieval failed',502);
+  if (!devicesResponse.ok) {
+  console.error(
+    "SOTI device retrieval HTTP status:",
+    devicesResponse.status
+  );
+
+  return fail(
+    "SOTI device retrieval failed",
+    502
+  );
+}
   const payload=await devicesResponse.json();
   const list=Array.isArray(payload)?payload:Array.isArray(payload?.Data)?payload.Data:Array.isArray(payload?.Items)?payload.Items:Array.isArray(payload?.devices)?payload.devices:null;
   if(!list)return fail('Unrecognized SOTI device response. Review API schema.',502);
