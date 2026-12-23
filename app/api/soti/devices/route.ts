@@ -1,7 +1,5 @@
-@@ -1,352 +1,138 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { randomBytes, createHash } from 'crypto';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,38 +19,25 @@ function fail(message: string, status: number) {
 export async function GET(request: NextRequest) {
 
   // STEP 1: Verify Supabase authentication
-export async function POST(request: NextRequest) {
 
   const auth = request.headers.get('authorization') || '';
-  try {
 
   if (!auth.startsWith('Bearer ')) {
     return fail('Sign in required', 401);
   }
-    const supabaseUrl =
-      process.env.NEXT_PUBLIC_SUPABASE_URL;
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-    const publishableKey =
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
   if (!url || !key) {
     return fail('Supabase configuration missing', 503);
   }
-    const secretKey =
-      process.env.SUPABASE_SECRET_KEY;
 
   const sb = createClient(url, key, {
     global: {
       headers: {
         Authorization: auth
       }
-    if (!supabaseUrl || !publishableKey || !secretKey) {
-      return NextResponse.json(
-        { error: 'Server configuration missing' },
-        { status: 503 }
-      );
     }
   });
 
@@ -65,7 +50,7 @@ export async function POST(request: NextRequest) {
     return fail('Session expired', 401);
   }
 
-  // STEP 2: Verify administrator role
+  // STEP 2: Verify authorized administrator profile
 
   const {
     data: profile,
@@ -85,63 +70,39 @@ export async function POST(request: NextRequest) {
   }
 
   // STEP 3: Load SOTI configuration
-    // Verify administrator authentication
 
   const host =
     process.env.SOTI_BASE_URL ||
     'https://a0010941.mobicontrol.cloud';
-    const authorization =
-      request.headers.get('authorization') || '';
 
   const client = process.env.SOTI_CLIENT_ID;
   const secret = process.env.SOTI_CLIENT_SECRET;
-    if (!authorization.startsWith('Bearer ')) {
-      return NextResponse.json(
-        { error: 'Authentication required' },
-        { status: 401 }
-      );
-    }
 
   const username = process.env.SOTI_ADMIN_USERNAME;
   const password = process.env.SOTI_ADMIN_PASSWORD;
-    const accessToken = authorization.slice(7);
 
   if (!client || !secret || !username || !password) {
     return fail(
       'SOTI backend credentials are not configured',
       503
-    const supabase = createClient(
-      supabaseUrl,
-      publishableKey
     );
   }
 
   try {
 
     const base = new URL(host);
-    const { data: userData, error: userError } =
-      await supabase.auth.getUser(accessToken);
 
     if (
       base.protocol !== 'https:' ||
       base.hostname !== 'a0010941.mobicontrol.cloud'
     ) {
       return fail('Invalid SOTI host configuration', 503);
-    if (userError || !userData.user) {
-      return NextResponse.json(
-        { error: 'Invalid administrator session' },
-        { status: 401 }
-      );
     }
 
     // STEP 4: Authenticate with SOTI
-    // Verify administrator role using the user's identity
 
     const tokenResponse = await fetch(
       `${base.origin}/MobiControl/api/token`,
-    const userClient = createClient(
-      supabaseUrl,
-      publishableKey,
       {
         method: 'POST',
 
@@ -166,11 +127,6 @@ export async function POST(request: NextRequest) {
 
         cache: 'no-store',
         signal: AbortSignal.timeout(15000)
-        global: {
-          headers: {
-            Authorization: authorization
-          }
-        }
       }
     );
 
@@ -184,66 +140,38 @@ export async function POST(request: NextRequest) {
     }
 
     const token = await tokenResponse.json();
-    const { data: profile, error: profileError } =
-      await userClient
-        .from('admin_profiles')
-        .select('role')
-        .eq('id', userData.user.id)
-        .single();
 
     if (!token.access_token) {
       return fail(
         'SOTI did not return an access token',
         502
-    if (
-      profileError ||
-      !profile ||
-      profile.role !== 'admin'
-    ) {
-      return NextResponse.json(
-        { error: 'Administrator access required' },
-        { status: 403 }
       );
     }
 
     console.log('SOTI authentication successful');
-    // Generate cryptographically secure enrollment code
 
-    // STEP 5: Retrieve devices with corrected language headers
-    const enrollmentCode =
-      randomBytes(24).toString('hex');
+    // STEP 5: Retrieve up to 500 SOTI devices
 
     const devicesResponse = await fetch(
       `${base.origin}/MobiControl/api/devices?Skip=0&Take=500`,
       {
         method: 'GET',
-    const codeHash = createHash('sha256')
-      .update(enrollmentCode)
-      .digest('hex');
 
         headers: {
           Authorization:
             'Bearer ' + token.access_token,
-    // Code expires after 10 minutes
 
           Accept: 'application/json',
-    const expiresAt = new Date(
-      Date.now() + 10 * 60 * 1000
-    ).toISOString();
 
           'Accept-Language': 'en-US'
         },
-    // Server-side database access
 
         cache: 'no-store',
         signal: AbortSignal.timeout(20000)
       }
-    const adminClient = createClient(
-      supabaseUrl,
-      secretKey
     );
 
-    // STEP 6: Handle SOTI API errors
+    // STEP 6: Handle SOTI retrieval errors
 
     if (!devicesResponse.ok) {
 
@@ -306,24 +234,11 @@ export async function POST(request: NextRequest) {
         errorCategory = 'Non-JSON error response';
       }
 
-      console.error(
-        'SOTI Error Code:',
-        errorCode
-      );
-    const { error: insertError } =
-      await adminClient
-        .from('agent_enrollment_codes')
-        .insert({
-          code_hash: codeHash,
-          expires_at: expiresAt
-        });
+      console.error('SOTI Error Code:', errorCode);
 
-    if (insertError) {
       console.error(
         'SOTI Response Category:',
         errorCategory
-        'Enrollment code storage failed:',
-        insertError.code
       );
 
       return fail('SOTI device retrieval failed', 502);
@@ -351,11 +266,13 @@ export async function POST(request: NextRequest) {
       return fail(
         'Unrecognized SOTI device response',
         502
-      return NextResponse.json(
-        { error: 'Unable to create enrollment code' },
-        { status: 500 }
       );
     }
+
+    console.log(
+      'Total SOTI records retrieved:',
+      list.length
+    );
 
     // STEP 8: Filter Zebra handheld devices
 
@@ -380,6 +297,7 @@ export async function POST(request: NextRequest) {
           manufacturer.includes('zebra') ||
           /^(TC|MC|EC|HC|ET|WT|PS|RS)\d/.test(model)
         );
+
       })
       .map((d: any) => ({
 
@@ -426,33 +344,27 @@ export async function POST(request: NextRequest) {
       devices.length
     );
 
-    // STEP 9: Return device inventory
+    // STEP 9: Return Zebra device inventory
 
     return NextResponse.json(
       {
         devices,
         notice: 'Read-only SOTI Zebra device inventory.'
-        success: true,
-        enrollmentCode,
-        expiresAt
       },
       {
         headers: {
-@@ -355,18 +141,12 @@ export async function GET(request: NextRequest) {
+          'Cache-Control': 'no-store'
+        }
       }
     );
 
   } catch (error) {
-  } catch {
 
     console.error(
       'SOTI connection error:',
       error instanceof Error
         ? error.name
         : 'Unknown error'
-    return NextResponse.json(
-      { error: 'Enrollment service unavailable' },
-      { status: 500 }
     );
 
     return fail(
