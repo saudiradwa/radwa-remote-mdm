@@ -1,152 +1,117 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { randomBytes, createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function errorResponse(message: string, status: number) {
+  return NextResponse.json(
+    { success: false, error: message },
+    {
+      status,
+      headers: { 'Cache-Control': 'no-store' }
+    }
+  );
+}
+
+function sha256(value: string): string {
+  return createHash('sha256')
+    .update(value)
+    .digest('hex');
+}
+
 export async function POST(request: NextRequest) {
-
   try {
-
     const supabaseUrl =
       process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-    const publishableKey =
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
     const secretKey =
       process.env.SUPABASE_SECRET_KEY;
 
-    if (!supabaseUrl || !publishableKey || !secretKey) {
-      return NextResponse.json(
-        { error: 'Server configuration missing' },
-        { status: 503 }
+    if (!supabaseUrl || !secretKey) {
+      return errorResponse(
+        'Registration server is not configured',
+        503
       );
     }
 
-    // Verify administrator authentication
-
-    const authorization =
-      request.headers.get('authorization') || '';
-
-    if (!authorization.startsWith('Bearer ')) {
-      return NextResponse.json(
-        { error: 'Authentication required' },
-        { status: 401 }
-      );
-    }
-
-    const accessToken = authorization.slice(7);
-
-    const supabase = createClient(
-      supabaseUrl,
-      publishableKey
+    // Reject oversized requests
+    const contentLength = Number(
+      request.headers.get('content-length') || 0
     );
 
-    const { data: userData, error: userError } =
-      await supabase.auth.getUser(accessToken);
-
-    if (userError || !userData.user) {
-      return NextResponse.json(
-        { error: 'Invalid administrator session' },
-        { status: 401 }
-      );
+    if (contentLength > 4096) {
+      return errorResponse('Request too large', 413);
     }
 
-    // Verify administrator role using the user's identity
+    const rawBody = await request.text();
 
-    const userClient = createClient(
-      supabaseUrl,
-      publishableKey,
-      {
-        global: {
-          headers: {
-            Authorization: authorization
-          }
-        }
+    if (rawBody.length > 4096) {
+      return errorResponse('Request too large', 413);
+    }
+
+    let body: Record<string, unknown>;
+
+    try {
+      body = JSON.parse(rawBody);
+
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body)
+      ) {
+        return errorResponse('Invalid request', 400);
       }
-    );
+    } catch {
+      return errorResponse('Invalid JSON', 400);
+    }
 
-    const { data: profile, error: profileError } =
-      await userClient
-        .from('admin_profiles')
-        .select('role')
-        .eq('id', userData.user.id)
-        .single();
+    const {
+      enrollmentCode,
+      deviceName,
+      manufacturer,
+      model,
+      androidVersion
+    } = body;
+
+    // Validate the one-time enrollment code
+    if (
+      typeof enrollmentCode !== 'string' ||
+      !/^[a-fA-F0-9]{48}$/.test(enrollmentCode)
+    ) {
+      return errorResponse('Invalid enrollment code', 400);
+    }
+
+    // Validate device information
+    const fields = [
+      deviceName,
+      manufacturer,
+      model,
+      androidVersion
+    ];
 
     if (
-      profileError ||
-      !profile ||
-      profile.role !== 'admin'
+      fields.some(
+        value =>
+          typeof value !== 'string' ||
+          value.trim().length === 0 ||
+          value.length > 150
+      )
     ) {
-      return NextResponse.json(
-        { error: 'Administrator access required' },
-        { status: 403 }
+      return errorResponse(
+        'Invalid device information',
+        400
       );
     }
 
-    // Generate cryptographically secure enrollment code
+    const codeHash = sha256(enrollmentCode.toLowerCase());
 
-    const enrollmentCode =
-      randomBytes(24).toString('hex');
+    // Generate a unique device authentication token
+    const deviceToken =
+      randomBytes(32).toString('hex');
 
-    const codeHash = createHash('sha256')
-      .update(enrollmentCode)
-      .digest('hex');
+    const deviceTokenHash = sha256(deviceToken);
 
-    // Code expires after 10 minutes
-
-    const expiresAt = new Date(
-      Date.now() + 10 * 60 * 1000
-    ).toISOString();
-
-    // Server-side database access
-
-    const adminClient = createClient(
-      supabaseUrl,
-      secretKey
-    );
-
-    const { error: insertError } =
-      await adminClient
-        .from('agent_enrollment_codes')
-        .insert({
-          code_hash: codeHash,
-          expires_at: expiresAt
-        });
-
-    if (insertError) {
-      console.error(
-        'Enrollment code storage failed:',
-        insertError.code
-      );
-
-      return NextResponse.json(
-        { error: 'Unable to create enrollment code' },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        success: true,
-        enrollmentCode,
-        expiresAt
-      },
-      {
-        headers: {
-          'Cache-Control': 'no-store'
-        }
-      }
-    );
-
-  } catch {
-
-    return NextResponse.json(
-      { error: 'Enrollment service unavailable' },
-      { status: 500 }
-    );
-
-  }
-}
+    // Trusted server-side Supabase client
+    const sup
