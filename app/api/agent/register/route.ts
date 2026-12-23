@@ -40,10 +40,11 @@ function validText(
   );
 }
 
-// RADWA MDM Device Registration
+// RADWA MDM Device Registration API
 export async function POST(request: NextRequest) {
   try {
-    // STEP 1: Supabase configuration
+
+    // STEP 1: Load Supabase configuration
 
     const supabaseUrl =
       process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -93,16 +94,14 @@ export async function POST(request: NextRequest) {
 
     const rawBody = await request.text();
 
-    if (
-      Buffer.byteLength(rawBody, 'utf8') > 4096
-    ) {
+    if (Buffer.byteLength(rawBody, 'utf8') > 4096) {
       return errorResponse(
         'Request too large',
         413
       );
     }
 
-    // STEP 4: Parse JSON
+    // STEP 4: Parse JSON request
 
     let body: Record<string, unknown>;
 
@@ -171,15 +170,7 @@ export async function POST(request: NextRequest) {
       enrollmentCode.toLowerCase()
     );
 
-    // STEP 9: Generate device authentication token
-
-    const deviceToken =
-      randomBytes(32).toString('hex');
-
-    const deviceTokenHash =
-      sha256(deviceToken);
-
-    // STEP 10: Create Supabase server client
+    // STEP 9: Create trusted Supabase server client
 
     const supabase = createClient(
       supabaseUrl,
@@ -192,7 +183,46 @@ export async function POST(request: NextRequest) {
       }
     );
 
-    // STEP 11: Register device using database function
+    // STEP 10: Enforce enrollment rate limiting
+    // Maximum 5 attempts per enrollment-code hash
+    // within a rolling 15-minute window
+
+    const { data: allowed, error: limitError } =
+      await supabase.rpc(
+        'check_radwa_enrollment_limit',
+        {
+          p_client_key_hash: codeHash
+        }
+      );
+
+    if (limitError) {
+      console.error(
+        'RADWA enrollment rate-limit error:',
+        limitError.code || 'Unknown'
+      );
+
+      return errorResponse(
+        'Enrollment security check unavailable',
+        503
+      );
+    }
+
+    if (allowed !== true) {
+      return errorResponse(
+        'Too many enrollment attempts. Try again later.',
+        429
+      );
+    }
+
+    // STEP 11: Generate device authentication token
+
+    const deviceToken =
+      randomBytes(32).toString('hex');
+
+    const deviceTokenHash =
+      sha256(deviceToken);
+
+    // STEP 12: Register device atomically
 
     const { data, error } = await supabase.rpc(
       'register_radwa_agent',
@@ -206,7 +236,7 @@ export async function POST(request: NextRequest) {
       }
     );
 
-    // STEP 12: Handle registration errors
+    // STEP 13: Handle registration errors
 
     if (error || !data) {
       console.error(
@@ -220,7 +250,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // STEP 13: Return registration result
+    // STEP 14: Return successful registration
 
     return NextResponse.json(
       {
